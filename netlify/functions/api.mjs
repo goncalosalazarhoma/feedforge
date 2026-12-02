@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-// JSON API for the UI. All routes require  Authorization: Bearer <APP_PASSWORD>.
+// JSON API for the UI. All routes require  Authorization: Bearer <APP_PASSWORD>; the Folhetos team password
+// (FOLHETOS_PASSWORD) only opens /me, /folhetos/*, GET /products* and GET /sfcc/status (lib/http.mjs).
 import { db, K, listFeeds, getConfig, httpError } from "../lib/store.mjs";
 import { defaultConfig, LABEL_FIELDS, AI_FIELD_PRESETS } from "../lib/defaults.mjs";
 import { fetchCsv, toCsv, todayLisbon } from "../lib/util.mjs";
@@ -9,7 +10,7 @@ import { applyRules, OPS, ACTIONS } from "../lib/rules.mjs";
 import { optimizeBatch, aiInputHash } from "../lib/ai.mjs";
 import { autoMapping, convertRow, TRANSFORMS } from "../lib/gmc.mjs";
 import { serviceAccountEmail } from "../lib/sheets.mjs";
-import { json, authorized, triggerRun } from "../lib/http.mjs";
+import { json, roleOf, allowedFor, triggerRun } from "../lib/http.mjs";
 import { registerStl } from "../lib/stl.mjs";
 import { registerProducts } from "../lib/products.mjs";
 import { registerPageBuilder } from "../lib/page-builder.mjs";
@@ -29,8 +30,9 @@ registerLive(route); // live SFCC data for folhetos: /api/live/*, /api/sfcc/*
 registerFolhetos(route); // folheto editor: /api/folhetos/*
 
 // ---------------------------------------------------------------- meta
-route("GET", "/me", async () => ({
+route("GET", "/me", async ({ role }) => (role !== "admin" ? { ok: true, role } : {
   ok: true,
+  role,
   serviceAccount: serviceAccountEmail(),
   hasAnthropic: !!process.env.ANTHROPIC_API_KEY,
   hasGoogle: !!serviceAccountEmail(),
@@ -330,9 +332,11 @@ route("DELETE", "/feeds/:f/lock", async ({ f }) => { await db.del(K.lock(f)); re
 
 // ---------------------------------------------------------------- handler
 export default async (req) => {
-  if (!authorized(req)) return json({ error: process.env.APP_PASSWORD ? "Password inválida" : "APP_PASSWORD não configurada no Netlify" }, 401);
+  const role = roleOf(req);
+  if (!role) return json({ error: process.env.APP_PASSWORD ? "Password inválida" : "APP_PASSWORD não configurada no Netlify" }, 401);
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api/, "") || "/";
+  if (!allowedFor(role, req.method, path)) return json({ error: "Este acesso só abre a secção Folhetos" }, 403);
   for (const r of routes) {
     if (r.method !== req.method) continue;
     const m = path.match(r.re);
@@ -340,7 +344,7 @@ export default async (req) => {
     const params = Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]]));
     try {
       const body = ["POST", "PUT"].includes(req.method) ? await req.json().catch(() => ({})) : {};
-      const result = await r.handler({ ...params, body, query: url.searchParams, req });
+      const result = await r.handler({ ...params, body, query: url.searchParams, req, role });
       return result instanceof Response ? result : json(result);
     } catch (e) {
       console.error(e);
