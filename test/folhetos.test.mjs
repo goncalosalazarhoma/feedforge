@@ -197,6 +197,38 @@ assert.equal((await call("GET", `/folhetos/${id}`)).status, 404);
 assert.ok(!(await db.get(L.LK.sets())).includes(F.liveSetId(id)), "live set removed");
 console.log("API OK");
 
+// Folhetos team access (FOLHETOS_PASSWORD): only the Folhetos section
+{
+  process.env.FOLHETOS_PASSWORD = "equipa-folhetos";
+  const as = async (pw, method, path, body) => {
+    const res = await api(new Request("https://app.test/api" + path, { method, headers: { authorization: `Bearer ${pw}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }));
+    return { status: res.status, json: JSON.parse(await res.text()) };
+  };
+  const T = "equipa-folhetos";
+  const me = await as(T, "GET", "/me");
+  assert.deepEqual(me.json, { ok: true, role: "folhetos" }, "team /me: role only, no service account / settings");
+  assert.equal((await as("pw", "GET", "/me")).json.role, "admin");
+  assert.equal((await as(T, "GET", "/folhetos")).status, 200, "team: folhetos list");
+  const nf = await as(T, "POST", "/folhetos", { name: "Folheto equipa", market: "pt", pageCount: 1 });
+  assert.equal(nf.status, 200, "team: create a folheto");
+  assert.equal((await as(T, "GET", `/folhetos/${nf.json.folheto.id}`)).status, 200);
+  assert.equal((await as(T, "DELETE", `/folhetos/${nf.json.folheto.id}`)).status, 200, "team: delete a folheto");
+  assert.notEqual((await as(T, "GET", "/products?market=pt&ids=473088")).status, 403, "team: product search used by the editor");
+  assert.notEqual((await as(T, "GET", "/products/categories?market=pt")).status, 403);
+  assert.notEqual((await as(T, "GET", "/sfcc/status")).status, 403);
+  for (const [m, p] of [["GET", "/feeds"], ["POST", "/feeds"], ["GET", "/stl/modules"], ["GET", "/page-builder/elements"], ["GET", "/live/sets"], ["PUT", "/live/sets/x"], ["POST", "/sfcc/test"], ["POST", "/products/resolve"], ["GET", "/folhetosx"]])
+    assert.equal((await as(T, m, p)).status, 403, `team: ${m} ${p} refused`);
+  assert.equal((await as("errada", "GET", "/folhetos")).status, 401, "wrong password");
+  const H = await import("../netlify/lib/http.mjs");
+  const rq = (pw) => new Request("https://app.test/x", { headers: { authorization: `Bearer ${pw}` } });
+  assert.equal(H.authorized(rq(T)), false, "team password opens no other function (PIM, runs, Page Builder…)");
+  assert.equal(H.authorized(rq("pw")), true);
+  delete process.env.FOLHETOS_PASSWORD;
+  assert.equal(H.roleOf(rq("")), null, "no password configured / sent → no access");
+  assert.equal((await as(T, "GET", "/folhetos")).status, 401, "team password off when FOLHETOS_PASSWORD is not set");
+  console.log("Acesso Folhetos OK");
+}
+
 // "Ref.: 468536" in the PDF text layer → SKUs, page, position and printed price
 const RF = await import("../public/folhetos/refs.mjs");
 const it = (str, x, y) => ({ str, x, y });
