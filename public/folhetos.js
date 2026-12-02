@@ -45,7 +45,7 @@
   async function assets() {
     if (!ST.assets) {
       const [css, R] = await Promise.all([fetch("/folhetos/folheto.css", { cache: "no-cache" }).then((r) => r.text()), import("/folhetos/render.mjs")]);
-      ST.assets = { css, render: R.renderFolheto };
+      ST.assets = { css, render: R.renderFolheto, R };
     }
     return ST.assets;
   }
@@ -74,7 +74,33 @@
       id: f.id || "folheto-preview", name: f.name, title: f.title, market: f.market, locale: f.market === "es" ? "es-ES" : "pt-PT", currency: "EUR",
       pages: f.pages.map((p, i) => ({ n: i + 1, ratio: p.ratio, section: p.section || "", src: imgFor(i + 1) })), hotspots: f.hotspots, products,
       validFrom: f.validFrom, validTo: f.validTo, list: (f.skus || []).map((x) => x.sku),
+      ...(f.lang === "en" ? { lang: "en", sectionNames: f.sectionNames || {} } : {}),
     };
+  }
+
+  // ------------------------------------------------------------------ English block: names of the sections / categories
+  async function drawNames(box, main) {
+    const f = ST.f, { R } = await assets();
+    const names = R.sectionsToTranslate(localCfg());
+    const sn = f.sectionNames || {};
+    const todo = names.filter((n) => !String(sn[n] || "").trim());
+    box.innerHTML = names.length
+      ? `<div class="row" style="margin-bottom:6px"><b class="small">Secções / categorias em inglês</b><span class="grow"></span>${todo.length ? `<button class="btn sm" id="fol-tr">Traduzir automaticamente (${todo.length})</button>` : ""}</div>
+        <div class="small muted" style="margin-bottom:6px">Aparecem no filtro “All products” e na folha do telemóvel. Em branco = fica o nome original.</div>
+        ${names.map((n) => `<div class="row" style="gap:8px;margin:3px 0"><span class="small" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(n)}">${esc(n)}</span><input data-sn="${esc(n)}" value="${esc(sn[n] || "")}" placeholder="${esc(n)}" style="flex:1;padding:3px 6px"></div>`).join("")}`
+      : `<span class="small muted">Ainda sem secções: aparecem quando houver produtos no folheto (secção da página ou categoria do produto).</span>`;
+    $$("[data-sn]", box).forEach((el) => (el.onchange = () => {
+      f.sectionNames ||= {};
+      const v = el.value.trim();
+      if (v) f.sectionNames[el.dataset.sn] = v; else delete f.sectionNames[el.dataset.sn];
+      changed(main, { stage: false });
+    }));
+    if ($("#fol-tr", box)) $("#fol-tr", box).onclick = (e) => guard(async () => {
+      const r = await api("/folhetos/translate", { method: "POST", body: { names: todo, market: f.market } });
+      f.sectionNames = { ...(f.sectionNames || {}), ...r.names };
+      toast(`${Object.keys(r.names).length} nome(s) traduzidos — revê e ajusta se for preciso`);
+      changed(main, { stage: false }); drawNames(box, main);
+    }, e.target);
   }
 
   // ------------------------------------------------------------------ PDF → page images (pdf.js)
@@ -435,7 +461,7 @@
       ${list.length ? `<div class="row" style="margin:12px 0 6px"><span class="grow"></span>${u.length && f.pageCount ? `<button class="btn sm primary" id="sk-place">${ST.arm ? "A colocar…" : `Colocar por ordem (${u.length})`}</button>` : ""}</div>
         <input id="sk-q" type="search" placeholder="Pesquisar na lista (SKU ou nome)…" value="${esc(ST.skq || "")}" style="width:100%;box-sizing:border-box;margin-bottom:6px">
         <div class="small" id="sk-sum" style="margin-bottom:8px"></div>
-        ${missing.length ? `<details class="small" style="margin:0 0 8px"><summary style="cursor:pointer">Ver os ${missing.length} não encontrados</summary><p class="mono" style="margin:6px 0;word-break:break-all">${missing.map((x) => esc(x.sku)).join(", ")}</p><button class="btn sm ghost danger" id="sk-rm-missing">Tirar os não encontrados da lista</button></details>` : ""}
+        ${missing.length ? `<details class="small" style="margin:0 0 8px"><summary style="cursor:pointer">Ver os ${missing.length} não encontrados</summary><p class="mono" style="margin:6px 0;word-break:break-all">${missing.map((x) => esc(x.sku)).join(", ")}</p><button class="btn sm ghost danger" id="sk-rm-missing">Tirar os não encontrados${(() => { const n = f.hotspots.filter((h) => missing.some((x) => x.sku === h.sku)).length; return n ? ` (e os ${n} ponto(s) deles)` : " da lista"; })()}</button></details>` : ""}
         <div id="sk-rows"></div>`
       : `<p class="small muted" style="margin-top:12px">Ainda sem lista.</p>`}`;
     // rows: products found in the feed / SFCC (the not found ones are only counted), filtered by the search
@@ -465,7 +491,17 @@
     $("#sk-file").onchange = (e) => guard(async () => { const file = e.target.files[0]; if (!file) return; const l = await parseFile(file); if (!l.length) return toast("Não encontrei SKUs no ficheiro (1.ª coluna)", true); await addSkus(l, main); });
     if ($("#sk-q")) $("#sk-q").oninput = (e) => { ST.skq = e.target.value; drawRows(); };
     if ($("#sk-clear")) $("#sk-clear").onclick = async () => { if (await ask("Tirar todos os SKUs da lista? Os pins já colocados ficam.", { ok: "Limpar" })) { f.skus = []; ST.arm = null; changed(main, { stage: false }); drawEditor(main); } };
-    if ($("#sk-rm-missing")) $("#sk-rm-missing").onclick = () => { f.skus = f.skus.filter((x) => !isMissing(x.sku)); changed(main, { stage: false }); drawEditor(main); };
+    // removing the not found SKUs also removes their pins (e.g. placed by "Colocar pontos junto às referências")
+    if ($("#sk-rm-missing")) $("#sk-rm-missing").onclick = async () => {
+      const gone = new Set(missing.map((x) => x.sku));
+      const pins = f.hotspots.filter((h) => gone.has(h.sku)).length;
+      if (pins && !(await ask(`Tirar os ${gone.size} SKU(s) não encontrados da lista e os ${pins} ponto(s) que os usam?`, { ok: "Tirar" }))) return;
+      f.skus = f.skus.filter((x) => !gone.has(x.sku));
+      if (pins) { f.hotspots = f.hotspots.filter((h) => !gone.has(h.sku)); ST.sel = -1; }
+      if (gone.has(ST.arm)) ST.arm = null;
+      toast(`${gone.size} SKU(s)${pins ? ` e ${pins} ponto(s)` : ""} retirados`);
+      changed(main); drawEditor(main);
+    };
     if ($("#sk-place")) $("#sk-place").onclick = () => { ST.arm = ST.arm || u[0]; drawEditor(main); };
     if ($("#sk-pdf")) $("#sk-pdf").onclick = (e) => guard(() => importPdfRefs(main), e.target);
     if ($("#sk-pdf-pins")) $("#sk-pdf-pins").onclick = () => placeRefPins(main);
@@ -548,10 +584,12 @@
       <div class="grid two" style="gap:8px">
         <div><label>Mercado</label><select data-k="market">${Object.entries(MARKETS).map(([k, l]) => `<option value="${k}" ${f.market === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div><label>Título no site (opcional)</label><input data-k="title" value="${esc(f.title)}"></div>
+        <div><label>Língua do bloco no site</label><select data-k="lang"><option value="" ${f.lang !== "en" ? "selected" : ""}>${f.market === "es" ? "Espanhol" : "Português"} (língua do mercado)</option><option value="en" ${f.lang === "en" ? "selected" : ""}>Inglês</option></select></div>
         <div><label>Válido de</label><input type="date" data-k="validFrom" value="${esc(f.validFrom)}"></div>
         <div><label>Até</label><input type="date" data-k="validTo" value="${esc(f.validTo)}"></div>
       </div>
-      <p class="small muted" style="margin:4px 0 0">Os preços e o stock do SFCC são atualizados a cada 2 horas só dentro destas datas.</p>
+      <p class="small muted" style="margin:4px 0 0">Os preços e o stock do SFCC são atualizados a cada 2 horas só dentro destas datas.${f.lang === "en" ? " A língua muda só os textos do bloco (validade, botões, secções / categorias); os nomes dos produtos ficam como no site." : ""}</p>
+      ${f.lang === "en" ? `<div id="fol-names" class="callout" style="margin-top:8px"><span class="small muted">A carregar as secções…</span></div>` : ""}
       <label>URL do PDF</label>
       <div class="row"><input data-k="pdfUrl" value="${esc(f.pdfUrl)}" placeholder="https://…/folheto.pdf" style="flex:1"><button class="btn sm" id="fol-loadpdf">${ST.imgs[1] ? "Recarregar" : "Carregar"}</button></div>
       <p class="small muted" id="fol-pdfinfo" style="margin:4px 0 0">${esc(ST.pdfInfo)}</p>
@@ -570,6 +608,7 @@
         f.hotspots = f.hotspots.filter((h) => h.page <= n); ST.page = clamp(ST.page, 1, Math.max(1, n));
         return drawEditor(main);
       }
+      if (k === "lang") { if (el.value === "en") f.lang = "en"; else delete f.lang; changed(main, { stage: false }); return drawEditor(main); }
       f[k] = k === "imagePattern" ? normPattern(el.value) : el.value.trim();
       if (k === "market") { PP.fetchIds(f.market, f.hotspots.map((h) => h.sku).filter(Boolean)).finally(() => drawEditor(main)); return; }
       if (k === "imagePattern" || k === "name") return drawEditor(main);
@@ -579,6 +618,7 @@
       const u1 = f.imagePattern.replaceAll("{n}", "1");
       checkImg(u1).then((ok) => { const el = $("#fol-imgcheck"); if (el) el.innerHTML = ok ? `<span style="color:var(--ok)">✓ A imagem da página 1 abre.</span>` : `<span style="color:var(--bad)">✕ A imagem da página 1 não abre: <a href="${esc(u1)}" target="_blank" rel="noopener">${esc(u1)}</a>. Confirma a pasta e o nome dos ficheiros na biblioteca (1.jpg, 2.jpg…).</span>`; });
     }
+    if ($("#fol-names")) drawNames($("#fol-names"), main);
     $("#fol-loadpdf").onclick = (e) => { f.pdfUrl = $('[data-k="pdfUrl"]', box).value.trim(); guard(() => loadPdf(main, { keepPages: !!f.pageCount }), e.target); };
     $("#fol-zip").onclick = (e) => { e.preventDefault(); downloadZip(e.target); };
   }

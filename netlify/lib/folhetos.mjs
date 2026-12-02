@@ -89,7 +89,18 @@ export function sanitizeFolheto(b = {}) {
     pages,
     hotspots,
     skus: sanitizeSkus(b.skus),
+    ...(b.lang === "en" ? { lang: "en" } : {}), // block language: "" = the market's language
+    ...sanitizeNames(b.sectionNames),
   };
+}
+// English names of the sections / categories shown in the block: { "Decoração": "Decor" }
+export function sanitizeNames(o) {
+  const out = {};
+  for (const [k, v] of Object.entries(o && typeof o === "object" ? o : {}).slice(0, 200)) {
+    const key = String(k).trim().slice(0, 60), val = String(v ?? "").trim().slice(0, 60);
+    if (key && val) out[key] = val;
+  }
+  return Object.keys(out).length ? { sectionNames: out } : {};
 }
 
 const summary = (f) => ({ id: f.id, name: f.name, market: f.market, validFrom: f.validFrom, validTo: f.validTo, pages: f.pageCount, hotspots: f.hotspots.length, products: new Set(f.hotspots.map((h) => h.sku).filter(Boolean)).size, updatedAt: f.updatedAt, exportedAt: f.exportedAt || null });
@@ -159,6 +170,7 @@ export function hydrateFolheto(f, catalog, live) {
   }
   return {
     id: f.id, name: f.name, title: f.title, market: f.market, locale: LOCALES[f.market], currency: "EUR",
+    ...(f.lang === "en" ? { lang: "en" } : {}), ...(f.sectionNames ? { sectionNames: f.sectionNames } : {}),
     pages: f.pages.map((p, i) => ({ n: i + 1, ratio: p.ratio, section: p.section || "", src: f.imagePattern ? f.imagePattern.replaceAll("{n}", String(i + 1)) : "" })),
     hotspots: f.hotspots,
     list: (f.skus || []).map((x) => x.sku),
@@ -171,6 +183,7 @@ export function hydrateFolheto(f, catalog, live) {
 // what the exported HTML depends on: if this changes, the code on the site is out of date
 export function fingerprint(cfg) {
   const data = { p: cfg.pages.map((p) => [p.src, p.ratio, p.section || ""]), v: [cfg.validFrom, cfg.validTo], h: cfg.hotspots.map((h) => [h.page, h.type, h.x, h.y, h.w, h.h, h.sku, h.shadow || 0]), d: Object.values(cfg.products).sort((a, b) => a.id.localeCompare(b.id)).map((p) => [p.id, p.name, p.price, p.listPrice, p.inStock, !!p.low, p.url, p.image, !!p.missing]), t: cfg.title };
+  if (cfg.lang === "en") data.l = ["en", cfg.sectionNames || {}]; // only when used: existing exports keep their fingerprint
   return crypto.createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16);
 }
 
@@ -243,6 +256,13 @@ export function registerFolhetos(route) {
     return new Response(stream, { status: 200, headers: { "content-type": "application/pdf", "cache-control": "private, max-age=600", "x-pdf-url": encodeURI(decodeURI(finalUrl)) } });
   });
 
+  // English names for the block's sections / categories (editor: "Traduzir automaticamente"); the team edits them after
+  route("POST", "/folhetos/translate", async ({ body }) => {
+    const names = [...new Set((Array.isArray(body.names) ? body.names : []).map((x) => String(x || "").trim().slice(0, 60)).filter(Boolean))].slice(0, 80);
+    if (!names.length) return { names: {} };
+    return { names: await translateNames(names, body.market === "es" ? "Spanish" : "European Portuguese") };
+  });
+
   route("GET", "/folhetos", async () => {
     const idx = (await db.get(FK.index())) || [];
     return Promise.all(idx.map(async (s) => {
@@ -304,4 +324,27 @@ export function registerFolhetos(route) {
     await saveIndex(f);
     return withStatus(f);
   });
+}
+
+// short retail category names → English (Claude, the same API key as the feed AI); missing key → clear error
+export async function translateNames(names, from) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) throw httpError(400, "ANTHROPIC_API_KEY não configurada: escreve os nomes em inglês à mão");
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json", ...(process.env.ANTHROPIC_WORKSPACE_ID ? { "anthropic-workspace-id": process.env.ANTHROPIC_WORKSPACE_ID } : {}) },
+    body: JSON.stringify({
+      model: process.env.AI_MODEL || "claude-haiku-4-5", max_tokens: 60 * names.length + 200, temperature: 0,
+      system: `You translate short home-goods retail category and section names from ${from} into natural British English, as they would appear as filter chips on a shop page (Title Case, short, no quotes, keep brand names). Reply with JSON only: an object mapping each original name to its translation.`,
+      messages: [{ role: "user", content: JSON.stringify(names) }],
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw httpError(502, `Tradução falhou (Anthropic ${res.status})`);
+  const text = ((await res.json()).content || []).map((c) => c.text || "").join("");
+  let map = {};
+  try { map = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { throw httpError(502, "Tradução falhou (resposta inválida)"); }
+  const out = {};
+  for (const n of names) if (typeof map[n] === "string" && map[n].trim()) out[n] = map[n].trim().slice(0, 60);
+  return out;
 }
