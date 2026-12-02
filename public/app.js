@@ -55,6 +55,10 @@
     } catch { return showLogin(); }
     $("#login").classList.add("hidden");
     $("#app").classList.remove("hidden");
+    // Folhetos team password: only the Folhetos section (the API refuses the rest), no feeds
+    S.limited = S.me.role === "folhetos";
+    document.body.classList.toggle("role-folhetos", S.limited);
+    if (S.limited) { S.feeds = []; S.feedId = null; S.view = "folhetos"; location.hash = "folhetos"; return render(); }
     await loadFeeds();
     const hashView = location.hash.slice(1);
     if (hashView) S.view = hashView;
@@ -65,7 +69,7 @@
     $("#login").classList.remove("hidden");
     $("#login-pw").focus();
   }
-  function logout() { lsSet("ff_pw", null); S.pw = null; showLogin(); }
+  function logout() { lsSet("ff_pw", null); S.pw = null; S.limited = false; document.body.classList.remove("role-folhetos"); showLogin(); }
 
   $("#login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -102,7 +106,7 @@
   $("#new-feed").onclick = () => newFeedModal();
   $("#nav").onclick = (e) => {
     const v = e.target.dataset.view;
-    if (!v) return;
+    if (!v || (S.limited && v !== "folhetos")) return;
     S.view = v;
     location.hash = v;
     render();
@@ -167,6 +171,7 @@
   function render() {
     $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === S.view));
     const main = $("#main");
+    if (S.limited) { S.view = "folhetos"; return VIEWS.folhetos(main); }
     if (!S.feedId) {
       main.innerHTML = `<div class="card empty"><h2>Bem-vindo ao FeedForge</h2><p>Cria o primeiro feed para começar.</p><button class="btn primary" id="first-feed">Criar feed</button></div>`;
       $("#first-feed").onclick = newFeedModal;

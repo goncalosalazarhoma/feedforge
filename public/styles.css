@@ -140,3 +140,7 @@ tr.click:hover td { background: #fbf9f6; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
 .callout { background: #fbf6ec; border: 1px solid #efdfbf; border-radius: 10px; padding: 12px 14px; font-size: 13px; }
 .callout.info { background: #f1f5fa; border-color: #d6e1ee; }
+
+/* Folhetos team access (FOLHETOS_PASSWORD): only the Folhetos section */
+.role-folhetos #nav a:not([data-view="folhetos"]), .role-folhetos .feed-picker, .role-folhetos #run-status { display: none !important; }
+.role-folhetos .brand::after { content: "Folhetos"; margin-left: 6px; font-size: 11px; font-weight: 500; padding: 2px 6px; border-radius: 6px; background: var(--soft); color: var(--muted); }
