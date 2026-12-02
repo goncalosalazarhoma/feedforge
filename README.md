@@ -27,6 +27,7 @@ Campos **trancados** (por omissão `id, availability, price, sale_price, sale_pr
 | Variável | Valor |
 |---|---|
 | `APP_PASSWORD` | password para entrar na app |
+| `FOLHETOS_PASSWORD` | (opcional) password da equipa dos folhetos: entra só na secção **Folhetos** (criar, editar, apagar e exportar folhetos, com a pesquisa de produtos). A API recusa tudo o resto (403) e as outras funções (PIM, runs, Page Builder, Shop the Look, feeds, definições) só aceitam `APP_PASSWORD`. Sem esta variável, não há acesso de equipa. |
 | `ANTHROPIC_API_KEY` | chave da API Anthropic |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | conteúdo do JSON da service account (pode ser colado tal como está, ou em base64) |
 | `AI_MODEL` *(opcional)* | sobrepõe o modelo definido na app (por omissão `claude-haiku-4-5`) |
