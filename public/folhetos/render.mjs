@@ -33,7 +33,19 @@ const T = {
     swipe: "Desliza para cambiar de página", prev: "Páginas anteriores", nextA: "Páginas siguientes", close: "Cerrar", pagesOf: (a, n) => `Páginas ${a} de ${n}`, pageOf: (a, n) => `Página ${a} de ${n}`,
     open: (name) => `Ver ${name}`, list: "Folleto",
   },
+  en: {
+    page: "Page", pages: "pages", products: "products", product: "product", valid: (a, b) => `Valid from ${a} to ${b}`, validTo: (b) => `Valid until ${b}`,
+    index: "Index", seeAll: "See all products", inThese: "On these pages", pickHint: "Click a “+” on the flyer or choose here.", none: "No products on these pages.",
+    onPage: "On page", ref: "Ref.", inStock: "In stock", low: "Last units", oos: "Out of stock", view: "View product",
+    allTitle: "All products in this flyer", all: "All", ofPage: (n) => `Products on page ${n}`, thisPage: "This page", whole: "Whole flyer",
+    next: "Next page", viewPage: "View page", seeN: (n) => (n === 1 ? "See the product on this page" : `See the ${n} products on this page`),
+    swipe: "Swipe to change page", prev: "Previous pages", nextA: "Next pages", close: "Close", pagesOf: (a, n) => `Pages ${a} of ${n}`, pageOf: (a, n) => `Page ${a} of ${n}`,
+    open: (name) => `View ${name}`, list: "Flyer",
+  },
 };
+// block language: the market's own language, or English (cfg.lang = "en"); only the block's texts change (labels,
+// validity, section / category names via cfg.sectionNames), never the product data
+export const labelsFor = (cfg) => (cfg.lang === "en" ? T.en : T[cfg.locale] || T["pt-PT"]);
 const dmy = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s.split("-").reverse().join("/") : "");
 
 export const listIdOf = (cfg) => `fol_${safeId(cfg.id)}`;
@@ -46,10 +58,8 @@ export function spreadsOf(count) {
   return out;
 }
 
-export function renderFolheto(cfg, { css = "", preview = false, imageFor = null } = {}) {
-  const id = safeId(cfg.id), P = `hfol-${id}`, R = `#${P}`;
-  const L = T[cfg.locale] || T["pt-PT"];
-  const fmt = new Intl.NumberFormat(cfg.locale || "pt-PT", { style: "currency", currency: cfg.currency || "EUR" });
+// which products the block lists (pins first, then the uploaded list) and the filter sections — shared with the editor
+export function layoutOf(cfg) {
   const pages = cfg.pages || [];
   const N = pages.length;
   const products = cfg.products || {};
@@ -69,12 +79,6 @@ export function renderFolheto(cfg, { css = "", preview = false, imageFor = null 
   // uploaded list: products without a pin are listed too (below and in the mobile "whole flyer" sheet) when found and in stock
   const extra = (cfg.list || []).filter((sku, i, a) => a.indexOf(sku) === i && ok(sku) && !order.includes(sku) && products[sku].inStock !== false);
   const all = [...order, ...extra];
-  const ix = (sku) => all.indexOf(sku) + 1;
-  const pr = (sku) => `${P}-p${ix(sku)}`; // product radio id
-  const spreads = spreadsOf(N);
-  const spreadOfPage = {};
-  spreads.forEach((sp, k) => sp.forEach((n) => (spreadOfPage[n] = k)));
-  const label = (sp) => sp.join("–");
 
   // sections for the filter: the page's section (set in the editor) or the product category
   const secOf = (sku) => {
@@ -83,6 +87,25 @@ export function renderFolheto(cfg, { css = "", preview = false, imageFor = null 
     return String(s).trim();
   };
   const sections = [...new Set(all.map(secOf).filter(Boolean))];
+  return { pages, N, products, hotspots, ok, order, pagesOfSku, onPage, extra, all, secOf, sections };
+}
+// names to translate when the block is in English: filter sections + the page sections shown in the mobile sheet
+export const sectionsToTranslate = (cfg) => [...new Set([...layoutOf(cfg).sections, ...(cfg.pages || []).map((p) => String(p.section || "").trim()).filter(Boolean)])];
+
+export function renderFolheto(cfg, { css = "", preview = false, imageFor = null } = {}) {
+  const id = safeId(cfg.id), P = `hfol-${id}`, R = `#${P}`;
+  const L = labelsFor(cfg);
+  const en = cfg.lang === "en";
+  const secName = (s) => (en && cfg.sectionNames && String(cfg.sectionNames[s] || "").trim()) || s;
+  const fmt = new Intl.NumberFormat(cfg.locale || "pt-PT", { style: "currency", currency: cfg.currency || "EUR" });
+  const { pages, N, products, hotspots, ok, order, pagesOfSku, onPage, all, secOf, sections } = layoutOf(cfg);
+  const ix = (sku) => all.indexOf(sku) + 1;
+  const pr = (sku) => `${P}-p${ix(sku)}`; // product radio id
+  const spreads = spreadsOf(N);
+  const spreadOfPage = {};
+  spreads.forEach((sp, k) => sp.forEach((n) => (spreadOfPage[n] = k)));
+  const label = (sp) => sp.join("–");
+
   const secIx = (sku) => sections.indexOf(secOf(sku)) + 1;
 
   const track = (p) => {
@@ -179,7 +202,7 @@ export function renderFolheto(cfg, { css = "", preview = false, imageFor = null 
     const nx = pagesWith.find((m) => m > n);
     const sec = nx && pages[nx - 1].section;
     return `<div class="hfol__sl hfol__sl--${n}">${onPage[n].map(srow).join("")}`
-      + (nx ? `<div class="hfol__nextpg"><span class="hfol__h4">${esc(L.next)}</span><label class="hfol__nextpg-box" for="${P}-m${nx}" data-fol-ev="sheet" data-fol-src="seguinte" data-fol-to="${nx}"><span class="hfol__nextpg-img">${img(imageFor ? imageFor(nx) : pages[nx - 1].src)}</span><span class="hfol__row-txt"><span>${esc(L.page)} ${nx}${sec ? ` · ${esc(sec)}` : ""}</span><span class="hfol__muted">${onPage[nx].length} ${esc(onPage[nx].length === 1 ? L.product : L.products)}</span><u>${esc(L.viewPage)}</u></span></label></div>` : "")
+      + (nx ? `<div class="hfol__nextpg"><span class="hfol__h4">${esc(L.next)}</span><label class="hfol__nextpg-box" for="${P}-m${nx}" data-fol-ev="sheet" data-fol-src="seguinte" data-fol-to="${nx}"><span class="hfol__nextpg-img">${img(imageFor ? imageFor(nx) : pages[nx - 1].src)}</span><span class="hfol__row-txt"><span>${esc(L.page)} ${nx}${sec ? ` · ${esc(secName(sec))}` : ""}</span><span class="hfol__muted">${onPage[nx].length} ${esc(onPage[nx].length === 1 ? L.product : L.products)}</span><u>${esc(L.viewPage)}</u></span></label></div>` : "")
       + `</div>`;
   }).join("");
   const sheetHtml = pagesWith.length ? `<div class="hfol__sheet" role="dialog" aria-label="${esc(L.allTitle)}"><div class="hfol__sheet-head"><label class="hfol__x" for="${P}-mn" aria-label="${esc(L.close)}"></label><div>${pagesWith.map((n) => `<span class="hfol__st hfol__st--${n}">${esc(L.ofPage(n))}</span>`).join("")}<span class="hfol__muted">${esc(cfg.title || cfg.name || "")}</span></div></div>`
@@ -187,7 +210,7 @@ export function renderFolheto(cfg, { css = "", preview = false, imageFor = null 
     + `<div class="hfol__sheet-body">${sheetLists}<div class="hfol__sall">${all.map(srow).join("")}</div></div></div>` : "";
 
   // ------------------------------------------------------------------ all products (grid + section filter)
-  const chips = sections.length > 1 ? `<div class="hfol__chips"><label class="hfol__chip hfol__chip--0" for="${P}-f0" data-fol-ev="filter" data-fol-filter="${esc(L.all)}">${esc(L.all)}</label>${sections.map((s, k) => `<label class="hfol__chip hfol__chip--${k + 1}" for="${P}-f${k + 1}" data-fol-ev="filter" data-fol-filter="${esc(s)}">${esc(s)}</label>`).join("")}</div>` : "";
+  const chips = sections.length > 1 ? `<div class="hfol__chips"><label class="hfol__chip hfol__chip--0" for="${P}-f0" data-fol-ev="filter" data-fol-filter="${esc(T[cfg.locale]?.all || L.all)}">${esc(L.all)}</label>${sections.map((s, k) => `<label class="hfol__chip hfol__chip--${k + 1}" for="${P}-f${k + 1}" data-fol-ev="filter" data-fol-filter="${esc(s)}">${esc(secName(s))}</label>`).join("")}</div>` : "";
   if (sections.length > 1) {
     rules.push(`${R}:has(#${P}-f0:checked) .hfol__chip--0{background:var(--hfol-text);border-color:var(--hfol-text);color:#fff}`);
     sections.forEach((_, k) => {
@@ -206,7 +229,7 @@ export function renderFolheto(cfg, { css = "", preview = false, imageFor = null 
   const sub = [from && to ? L.valid(from, to) : to ? L.validTo(to) : "", `${N} ${L.pages}`, `${all.length} ${all.length === 1 ? L.product : L.products}`].filter(Boolean).join(" · ");
 
   const media = (q, list) => (list.length ? `\n@media ${q}{\n${list.join("\n")}\n}` : "");
-  return `<div class="hfol" id="${P}" data-fol-id="${esc(cfg.id || id)}" data-fol-name="${esc(String(cfg.name || cfg.id || "").slice(0, 100))}" data-fol-pages="${N}" data-ff-list-id="${esc(listIdOf(cfg))}" data-ff-list-name="${esc(listNameOf(cfg))}" aria-label="${esc(L.list)}">`
+  return `<div class="hfol" id="${P}" data-fol-id="${esc(cfg.id || id)}" data-fol-name="${esc(String(cfg.name || cfg.id || "").slice(0, 100))}" data-fol-pages="${N}" data-ff-list-id="${esc(listIdOf(cfg))}" data-ff-list-name="${esc(listNameOf(cfg))}" ${en ? ` lang="en"` : ""} aria-label="${esc(L.list)}">`
     + `<style>${css.trim()}${rules.length ? "\n" + rules.join("\n") : ""}${media("(min-width:768px)", desk)}${media("(max-width:767px)", mob)}</style>`
     + radios
     + `<div class="hfol__head"><div>${cfg.title ? `<h2 class="hfol__title">${esc(cfg.title)}</h2>` : ""}<p class="hfol__sub">${esc(sub)}</p></div>`
