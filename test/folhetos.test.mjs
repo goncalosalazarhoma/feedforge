@@ -129,6 +129,36 @@ assert.ok(pv.includes('src="data:image/jpeg;base64,1"'));
   assert.ok(css.includes("rgba(117,117,117,.4)") && css.includes("backdrop-filter:blur(2px)"), "Carrousel Controls (Light, Background Blur)");
 }
 delete live.markets.pt["473088"].stock;
+// block language: market language (default) or English — only the block's texts change
+{
+  assert.deepEqual(F.sanitizeFolheto({ name: "x", lang: "fr" }).lang, undefined, "only en is a valid alternative language");
+  const sEn = F.sanitizeFolheto({ ...fol, lang: "en", sectionNames: { "Mesa de Natal": " Christmas Table ", "": "x", "Vazio": "  " } });
+  assert.equal(sEn.lang, "en");
+  assert.deepEqual(sEn.sectionNames, { "Mesa de Natal": "Christmas Table" }, "names trimmed, empty ones dropped");
+  assert.equal(F.fingerprint(F.hydrateFolheto({ ...fol, lang: "" }, catalog, live)), fp, "market language: fingerprint unchanged (existing exports stay up to date)");
+  const fEn = { ...fol, lang: "en", validFrom: "2026-11-20", validTo: "2026-12-24", pages: [{ ratio: 0.7071, section: "Árvores e iluminação" }, { ratio: 0.7071, section: "Mesa de Natal" }], sectionNames: { "Árvores e iluminação": "Trees & Lighting", "Mesa de Natal": "Christmas Table" } };
+  const cEn = F.hydrateFolheto(fEn, catalog, live);
+  assert.notEqual(F.fingerprint(cEn), F.fingerprint({ ...cEn, lang: undefined }), "switching to English → export out of date");
+  assert.notEqual(F.fingerprint(cEn), F.fingerprint({ ...cEn, sectionNames: { ...cEn.sectionNames, "Mesa de Natal": "Xmas Table" } }), "renaming a section → export out of date");
+  const bEn = noCss(renderFolheto(cEn, { css }));
+  assert.ok(bEn.includes(' lang="en"'), "lang attribute on the block");
+  assert.ok(bEn.includes("Valid from 20/11/2026 to 24/12/2026 · 2 pages · 3 products"), "validity in English");
+  assert.ok(bEn.includes("All products in this flyer") && bEn.includes(">All</label>") && bEn.includes("See all products") && bEn.includes("Out of stock"), "labels in English");
+  assert.ok(bEn.includes('data-fol-filter="Mesa de Natal">Christmas Table</label>'), "chip shows the English name; GA4 keeps the original section");
+  assert.ok(bEn.includes('data-fol-filter="Todos">All</label>'), "'All' chip: GA4 value in the market language");
+  assert.ok(bEn.includes("Page 2 · Christmas Table"), "next-page box in the mobile sheet uses the English name");
+  assert.ok(bEn.includes("Almofada SAVOY"), "product names unchanged");
+  assert.ok(!bEn.includes("Válido") && !bEn.includes("Todos os produtos"), "no Portuguese labels left");
+  const bHalf = noCss(renderFolheto({ ...cEn, sectionNames: { "Mesa de Natal": "Christmas Table" } }, { css }));
+  assert.ok(bHalf.includes(">Árvores e iluminação</label>"), "untranslated section keeps its original name");
+  const bEs = noCss(renderFolheto({ ...F.hydrateFolheto({ ...fol, market: "es" }, catalog, live) }, { css }));
+  assert.ok(!bEs.includes(' lang="en"'), "market language by default");
+  const R2 = await import("../public/folhetos/render.mjs");
+  assert.deepEqual(R2.sectionsToTranslate(cEn).sort(), ["Mesa de Natal", "Árvores e iluminação"].sort(), "sections to translate (filter + page sections)");
+  assert.equal(R2.labelsFor({ locale: "es-ES" }).allTitle, "Todos los productos del folleto");
+  assert.equal(R2.labelsFor({ locale: "es-ES", lang: "en" }).allTitle, "All products in this flyer");
+  console.log("Língua do bloco OK");
+}
 console.log("Render OK");
 
 // ---- API: create → live set synced with the hotspots; update; exported / outdated; delete
@@ -224,5 +254,23 @@ assert.deepEqual(RF.itemsFromTextContent({ items: [{ str: "Ref.: 473885", transf
 const FJS = readFileSync(new URL("../public/folhetos.js", import.meta.url), "utf8");
 assert.ok(FJS.includes('id="sk-pdf"') && FJS.includes("Importar referências do PDF") && FJS.includes("placeRefPins") && FJS.includes("itemsFromTextContent(await page.getTextContent(), v1)"), "editor: import button, pins and text layer read with the page images");
 console.log("Referências do PDF OK");
+
+// "Traduzir automaticamente": names → English through the Anthropic API (mocked)
+{
+  const realFetch = globalThis.fetch;
+  delete process.env.ANTHROPIC_API_KEY;
+  assert.equal((await call("POST", "/folhetos/translate", { names: ["Decoração"] })).status, 400, "no API key → clear error");
+  process.env.ANTHROPIC_API_KEY = "k";
+  let sent = null;
+  globalThis.fetch = async (url, opt) => { sent = { url, body: JSON.parse(opt.body) }; return new Response(JSON.stringify({ content: [{ type: "text", text: '{"Decoração":"Decor","Mesa de Natal":"Christmas Table","extra":"x"}' }] }), { status: 200 }); };
+  const tr = await call("POST", "/folhetos/translate", { names: ["Decoração", "Mesa de Natal", "Decoração", ""], market: "es" });
+  globalThis.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY;
+  assert.deepEqual(tr.json.names, { "Decoração": "Decor", "Mesa de Natal": "Christmas Table" }, "only the asked names come back");
+  assert.match(sent.url, /api\.anthropic\.com/);
+  assert.deepEqual(JSON.parse(sent.body.messages[0].content), ["Decoração", "Mesa de Natal"], "deduped, empty dropped");
+  assert.match(sent.body.system, /from Spanish/);
+  assert.deepEqual((await call("POST", "/folhetos/translate", { names: [] })).json, { names: {} });
+}
+console.log("Tradução OK");
 
 console.log("\n✅ testes folhetos passaram");
